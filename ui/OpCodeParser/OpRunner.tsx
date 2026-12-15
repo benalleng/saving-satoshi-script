@@ -397,8 +397,9 @@ const OpRunner = ({
   const handleTryAgain = () => {
     setSuccess(0)
     setLastSuccessState(0)
+    // Height was only bumped when advancing from step 1 to step 2
+    if (step === 2 && initialHeight && height) setHeight(height - 1)
     setStep(1)
-    if (initialHeight && height) setHeight(height - 1)
     setStateHistory([])
   }
 

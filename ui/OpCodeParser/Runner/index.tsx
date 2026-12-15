@@ -59,6 +59,9 @@ export default function OpCodeRunner({
     if (!isSmallScreen) setActiveView(LessonView.Info)
   }, [isSmallScreen])
 
+  // After a run finishes (success or error) the button resets the run
+  const canReset = hasherState === 5 || hasherState === 2
+
   return (
     <div className="flex">
       <div
@@ -78,7 +81,7 @@ export default function OpCodeRunner({
               'bg-green/15': hasherState === 5,
             }
           )}
-          onClick={hasherState !== 5 ? handleRunClick : handleTryAgainClick}
+          onClick={canReset ? handleTryAgainClick : handleRunClick}
         >
           {((hasherState === 0 ||
             hasherState === 2 ||
@@ -89,13 +92,13 @@ export default function OpCodeRunner({
               className={clsx(
                 'flex h-6 w-6 items-center justify-center rounded-sm bg-white',
                 {
-                  'px-2 py-1.5': hasherState !== 5,
-                  'px-0.5 py-0.5': hasherState === 5,
+                  'px-2 py-1.5': !canReset,
+                  'px-0.5 py-0.5': canReset,
                 }
               )}
             >
               <Icon
-                icon={hasherState !== 5 ? 'play' : 'refresh'}
+                icon={canReset ? 'refresh' : 'play'}
                 className="h-full w-full object-contain text-[#334454]"
               />
             </div>

@@ -1,13 +1,14 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useSyncExternalStore } from 'react'
 
+const subscribe = () => () => {}
+
+// false during SSR and hydration, true once mounted on the client
 export default function useHasMounted() {
-  const [hasMounted, setHasMounted] = useState(false)
-
-  useEffect(() => {
-    setHasMounted(true)
-  }, [])
-
-  return hasMounted
+  return useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false
+  )
 }

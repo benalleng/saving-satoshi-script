@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, Suspense, useEffect } from 'react'
+import { useState, Suspense } from 'react'
+import { useHasMounted } from 'hooks'
 import {
   LessonInfo,
   LessonCopy,
@@ -12,11 +13,7 @@ import { SuccessNumbers } from 'types'
 
 export default function Home() {
   const [success, setSuccess] = useState<boolean | SuccessNumbers>(0)
-  const [hydrated, setHydrated] = useState(false)
-
-  useEffect(() => {
-    setHydrated(true)
-  }, [])
+  const hydrated = useHasMounted()
 
   return (
     hydrated && (

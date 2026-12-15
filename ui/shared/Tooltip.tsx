@@ -24,7 +24,7 @@ function Tooltip({
   className?: string
   parentClassName?: string
   id: string
-  content: any
+  content: React.ReactNode
   position?: string
   arrowPosition?: string
   href?: string
@@ -44,7 +44,7 @@ function Tooltip({
 
   const handleMouseEnter = () => {
     updatePosition()
-    ;(visibleOverride || !disabled) && setVisible(true)
+    if (visibleOverride || !disabled) setVisible(true)
   }
 
   const handleMouseMove = (e) => {
@@ -107,8 +107,11 @@ function Tooltip({
     }
   }
 
+  // Override forces the tooltip open regardless of hover state
+  const isVisible = visible || !!visibleOverride
+
   useEffect(() => {
-    visibleOverride && handleMouseEnter()
+    if (visibleOverride) updatePosition()
     window.addEventListener('mousemove', handleMouseMove)
     return () => {
       window.removeEventListener('mousemove', handleMouseMove)
@@ -123,8 +126,8 @@ function Tooltip({
           theme,
           `z-${zIndex.toString()}`,
           {
-            'pointer-events-all opacity-100': visible && !disabled,
-            'pointer-events-none opacity-0': !visible || disabled,
+            'pointer-events-all opacity-100': isVisible && !disabled,
+            'pointer-events-none opacity-0': !isVisible || disabled,
           }
         )}
         ref={tooltipRef}

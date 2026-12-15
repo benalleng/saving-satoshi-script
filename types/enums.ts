@@ -1,6 +1,3 @@
-import { Dispatch, SetStateAction } from 'react'
-import { SuccessNumbers } from 'types'
-
 export enum LessonDirection {
   Horizontal = 'horizontal',
   Vertical = 'vertical',

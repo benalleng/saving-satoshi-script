@@ -1,4 +1,8 @@
-export default function CrossIcon({ className }: { className: string }) {
+export default function CrossIcon({
+  className: _className,
+}: {
+  className: string
+}) {
   return (
     <svg
       width="14"

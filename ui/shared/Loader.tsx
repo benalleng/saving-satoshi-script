@@ -1,5 +1,3 @@
-import clsx from 'clsx'
-
 export default function Loader({ className }: { className?: string }) {
   return (
     <div className="flex h-full w-full items-center justify-center">

@@ -35,12 +35,9 @@ export default function StatusBar({
   successMessage,
   inProgressMessage,
   nextStepMessage,
-  nextStepButton,
   errorMessage,
   full,
   hints,
-  alwaysShow,
-  handleTryAgain,
   className,
   textClass,
 }: StatusBarType) {
@@ -86,10 +83,6 @@ export default function StatusBar({
     }
 
     return Status.Error
-  }
-
-  const handleSubmit = () => {
-    handleTryAgain && handleTryAgain(true)
   }
 
   const statusMessage = () => {

@@ -6,7 +6,7 @@ export default function LessonInfo({
   children,
   className,
 }: {
-  children: any
+  children: React.ReactNode
   className?: string
 }) {
   const { activeView, direction } = useLessonContext()

@@ -7,7 +7,7 @@ import {
   Droppable,
   DropResult,
   DraggableLocation,
-} from 'react-beautiful-dnd'
+} from '@hello-pangea/dnd'
 import { uuid } from 'utils'
 import clsx from 'clsx'
 import { OpCodeTypes } from '../OpCodeParser/OpFunctions'
@@ -28,6 +28,9 @@ interface Group {
 type StateType = {
   [key: string]: ItemType[]
 }
+
+const actionButtonClassName =
+  'm-2 inline-block max-w-[max-content] justify-center rounded-[3px] bg-white px-2.5 py-1 text-center font-nunito text-base font-bold text-back transition duration-150 ease-in-out hover:bg-white/75'
 
 const internalOpcodes: string[] = ['INITIAL_STACK']
 const experimentalOpCodes: string[] = ['OP_CAT']
@@ -86,7 +89,7 @@ const remove = (
   return sourceClone
 }
 
-let ITEMS: ItemType[] = Object.keys(OpCodeTypes)
+const ITEMS: ItemType[] = Object.keys(OpCodeTypes)
   .filter((key) => !internalOpcodes.includes(key))
   .map((item, index) => ({
     id: uuid(),
@@ -116,8 +119,8 @@ export default class ScratchDnd extends Component<
   constructor(props: ScratchDndProps) {
     super(props)
 
-    let enabledOpcodes: boolean = false
-    let opPushValues: { [key: string]: string } = {}
+    const enabledOpcodes: boolean = false
+    const opPushValues: { [key: string]: string } = {}
 
     const initialStateItems: ItemType[] = []
     if (props.prePopulate && props.items) {
@@ -140,11 +143,11 @@ export default class ScratchDnd extends Component<
       }
     }
 
-    let filteredOpcodes = enabledOpcodes
+    const filteredOpcodes = enabledOpcodes
       ? ITEMS
       : ITEMS.filter((opcode) => !experimentalOpCodes.includes(opcode.content))
 
-    let groupedItems: Group[] = filteredOpcodes.reduce(
+    const groupedItems: Group[] = filteredOpcodes.reduce(
       (groups: Group[], item: ItemType) => {
         const group = groups.find((g) => g.heading === item.category)
         if (group) {
@@ -195,11 +198,11 @@ export default class ScratchDnd extends Component<
     this.setState((prevState) => {
       const newEnabledOpcodes = !prevState.enabledOpcodes
 
-      let filteredItems = newEnabledOpcodes
+      const filteredItems = newEnabledOpcodes
         ? ITEMS
         : ITEMS.filter((item) => !experimentalOpCodes.includes(item.content))
 
-      let updatedGroupedItems: Group[] = filteredItems.reduce(
+      const updatedGroupedItems: Group[] = filteredItems.reduce(
         (groups: Group[], item: ItemType) => {
           const group = groups.find((g) => g.heading === item.category)
           if (group) {
@@ -269,6 +272,25 @@ export default class ScratchDnd extends Component<
     } catch (error) {
       console.error('Failed to read clipboard:', error)
     }
+  }
+
+  handleClear = () => {
+    // Drop script URL params so the script isn't re-populated from them
+    const url = new URL(window.location.href)
+    if (url.searchParams.has('script') || url.searchParams.has('script-hex')) {
+      url.searchParams.delete('script')
+      url.searchParams.delete('script-hex')
+      window.history.replaceState(
+        null,
+        '',
+        url.pathname + url.search + url.hash
+      )
+    }
+
+    this.setState({
+      dynamicState: { [uuid()]: [] },
+      opPushValues: {},
+    })
   }
 
   handleItemClick = (item: ItemType) => {
@@ -406,7 +428,14 @@ export default class ScratchDnd extends Component<
               <p className="font-space-mono text-[15px] font-bold">
                 Your script
               </p>
-              <Droppable key={list} droppableId={list} direction="horizontal">
+              <Droppable
+                key={list}
+                droppableId={list}
+                direction="horizontal"
+                isDropDisabled={false}
+                isCombineEnabled={false}
+                ignoreContainerClipping={false}
+              >
                 {(provided, _snapshot) => (
                   <div
                     className={clsx(
@@ -487,6 +516,8 @@ export default class ScratchDnd extends Component<
         <Droppable
           droppableId="ITEMS"
           isDropDisabled={true}
+          isCombineEnabled={false}
+          ignoreContainerClipping={false}
           direction="horizontal"
         >
           {(provided, _snapshot) => (
@@ -520,7 +551,16 @@ export default class ScratchDnd extends Component<
                               ref={provided.innerRef}
                               {...provided.draggableProps}
                               {...provided.dragHandleProps}
-                              style={provided.draggableProps.style}
+                              style={
+                                snapshot.isDragging
+                                  ? provided.draggableProps.style
+                                  : // Palette is copy-only: keep siblings static
+                                    // instead of shifting to fill the gap.
+                                    {
+                                      ...provided.draggableProps.style,
+                                      transform: 'none',
+                                    }
+                              }
                               onClick={() => this.handleItemClick(item)}
                             >
                               <span
@@ -579,13 +619,22 @@ export default class ScratchDnd extends Component<
                   </div>
                 </div>
               ))}
-              {provided.placeholder}
+              {/* Clone fills the dragged item's slot; hide placeholder so the
+                  palette doesn't grow while dragging. */}
+              <div className="hidden">{provided.placeholder}</div>
             </div>
           )}
         </Droppable>
         <div className="flex justify-end bg-black/10">
           <button
-            className="false m-2 inline-block max-w-[max-content] justify-center rounded-[3px] bg-white px-12 px-2.5 py-1 text-center font-nunito text-base font-bold  text-back transition duration-150 ease-in-out hover:bg-white/75"
+            className={clsx(actionButtonClassName, 'mr-auto')}
+            onClick={this.handleClear}
+          >
+            Clear
+          </button>
+
+          <button
+            className={actionButtonClassName}
             onClick={() => this.handleEnableExperimental()}
           >
             {this.state.enabledOpcodes
@@ -594,7 +643,7 @@ export default class ScratchDnd extends Component<
           </button>
 
           <button
-            className="false m-2 inline-block max-w-[max-content] justify-center rounded-[3px] bg-white px-12 px-2.5 py-1 text-center font-nunito text-base font-bold  text-back transition duration-150 ease-in-out hover:bg-white/75"
+            className={actionButtonClassName}
             onClick={() => this.handlePasteFromClipboard()}
           >
             Paste From Clipboard

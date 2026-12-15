@@ -1,7 +1,7 @@
 'use client'
 
 import { useDynamicHeight, useMediaQuery } from 'hooks'
-import React, { useEffect, useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { ArrowsProvider } from 'state/ArrowsContext'
 import { LessonDirection, OpRunnerTypes, LessonView } from 'types'
 import { Lesson, LessonTabs } from 'ui'
@@ -37,18 +37,15 @@ export default function OpCodeParser({
 }: OpRunnerTypes) {
   const [activeView, setActiveView] = useState(LessonView.Info)
   const params = useSearchParams()
-  const [decodedScript, setDecodedScript] = useState<string[]>([])
-
-  useEffect(() => {
+  const decodedScript = useMemo<string[]>(() => {
     const scriptParam = params.get('script')
     const scriptParamHex = params.get('script-hex')
     if (scriptParam) {
-      setDecodedScript(decodeURIComponent(scriptParam).split(' '))
+      return decodeURIComponent(scriptParam).split(' ')
     } else if (scriptParamHex) {
-      setDecodedScript(hexToScript(scriptParamHex))
-    } else {
-      setDecodedScript([])
+      return hexToScript(scriptParamHex)
     }
+    return []
   }, [params])
 
   useDynamicHeight()

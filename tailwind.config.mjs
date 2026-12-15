@@ -1,6 +1,5 @@
-const defaultTheme = require('tailwindcss/defaultTheme')
-
-module.exports = {
+/** @type {import('tailwindcss').Config} */
+const config = {
   content: [
     './app/**/*.{js,ts,jsx,tsx}',
     './components/**/*.{js,ts,jsx,tsx}',
@@ -76,3 +75,5 @@ module.exports = {
   },
   plugins: [],
 }
+
+export default config

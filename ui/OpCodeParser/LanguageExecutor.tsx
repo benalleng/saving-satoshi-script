@@ -1,4 +1,5 @@
 import { OpCodeTypes, opFunctions } from './OpFunctions'
+import { OpResult, StackItem } from 'types'
 import { MainState, StackType, State, T, TokenTypes, RunnerError } from 'types'
 
 class LanguageExecutor {
@@ -43,7 +44,7 @@ class LanguageExecutor {
 
       return {
         type: OpCodeTypes[operation] || '',
-        resolves: resolveValue,
+        resolves: resolveValue as StackItem,
         value: operation.trim(),
       }
     })
@@ -74,7 +75,7 @@ class LanguageExecutor {
       langExecutor.execute()
 
       return langExecutor
-    } catch (err) {
+    } catch {
       const langExecutor = new LanguageExecutor(
         [],
         filteredStack ?? [],
@@ -117,12 +118,16 @@ class LanguageExecutor {
     return state
   }
 
+  // Non-constant opcode handlers always return an OpResult
+  private runOp(op: string, ...args: unknown[]): OpResult {
+    return opFunctions[op](...args) as OpResult
+  }
+
   private executeToken(element: T[number]): State {
     const currentStack = [...this.stack]
-    const currentNegate = this.negate
     const unRecognizedDataTypeRegex =
       /^(?!-?\d+$)(?!HASH256)(?!SIG)(?!PUBKEY)(?!\b[A-F0-9]+\b).*/
-    let opResolves: any
+    let opResolves: OpResult | undefined
     let error: RunnerError = { type: '', message: null }
 
     if (
@@ -142,7 +147,7 @@ class LanguageExecutor {
 
     switch (element.type) {
       case TokenTypes.INITIAL_STACK:
-        opResolves = opFunctions[element.value](this.stack)
+        opResolves = this.runOp(element.value, this.stack)
         if (opResolves.value !== null) {
           this.stack.push(opResolves.value)
         }
@@ -160,7 +165,7 @@ class LanguageExecutor {
 
       case TokenTypes.ARITHMETIC:
         if (this.negate === 0) {
-          opResolves = opFunctions[element.value](this.stack)
+          opResolves = this.runOp(element.value, this.stack)
           if (opResolves.value !== null) {
             this.stack.push(opResolves.value)
           }
@@ -173,7 +178,8 @@ class LanguageExecutor {
 
       case TokenTypes.DATA_PUSH:
         if (this.negate === 0) {
-          opResolves = opFunctions[element.value](
+          opResolves = this.runOp(
+            element.value,
             this.stack,
             this.tokens,
             this.currentIndex
@@ -191,7 +197,8 @@ class LanguageExecutor {
 
       case TokenTypes.LOCK_TIME:
         if (this.negate === 0) {
-          opResolves = opFunctions[element.value](
+          opResolves = this.runOp(
+            element.value,
             this.stack,
             this.height,
             this.nSequenceTime
@@ -204,12 +211,13 @@ class LanguageExecutor {
         break
 
       case TokenTypes.CONDITIONAL:
-        opResolves = opFunctions[element.value](
+        opResolves = this.runOp(
+          element.value,
           this.stack,
           this.conditionalState,
           this.negate
         )
-        this.negate = opResolves?.value
+        this.negate = opResolves?.value as number
         error =
           opResolves?.error && !error?.message
             ? { type: element.value, message: opResolves.error }
@@ -218,7 +226,7 @@ class LanguageExecutor {
 
       case TokenTypes.CRYPTO:
         if (this.negate === 0) {
-          opResolves = opFunctions[element.value](this.stack)
+          opResolves = this.runOp(element.value, this.stack)
           if (opResolves?.value !== null) this.stack.push(opResolves.value)
         }
         error =
@@ -229,7 +237,7 @@ class LanguageExecutor {
 
       case TokenTypes.BITWISE:
         if (this.negate === 0) {
-          opResolves = opFunctions[element.value](this.stack)
+          opResolves = this.runOp(element.value, this.stack)
           if (opResolves?.value !== null) {
             this.stack.push(opResolves.value)
           }
@@ -242,7 +250,7 @@ class LanguageExecutor {
 
       case TokenTypes.STACK:
         if (this.negate === 0) {
-          opResolves = opFunctions[element.value](this.stack)
+          opResolves = this.runOp(element.value, this.stack)
           if (opResolves?.value !== null && opResolves?.value !== undefined) {
             this.stack.push(opResolves.value)
           }

@@ -43,11 +43,11 @@ html {
 }
 
 ::-webkit-scrollbar-track {
-  background: var(--lightestgrey); 
+  background: var(--lightestgrey);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #888888; 
+  background: #888888;
   border-radius: 5px;
   height: 6px;
 }
@@ -57,7 +57,7 @@ html {
   border: 0;
 }
 
-::-webkit-scrollbar-thumb:horiontal:active {
+::-webkit-scrollbar-thumb:horizontal:active {
   background: #676767;
 }
 
@@ -392,8 +392,4 @@ input:checked + .slider:before {
   -webkit-transform: translateX(20px);
   -ms-transform: translateX(20px);
   transform: translateX(20px);
-}
-
-.clone + div {
-  display: none !important;
 }

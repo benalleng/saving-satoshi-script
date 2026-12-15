@@ -12,7 +12,7 @@ interface LessonProps {
 const LessonContext = createContext<LessonContextType>({
   direction: LessonDirection.Horizontal,
   activeView: LessonView.Info,
-  setActiveView: (view: LessonView) => {},
+  setActiveView: () => {},
 })
 
 export const useLessonContext = () => useContext(LessonContext)

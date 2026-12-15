@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react'
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react'
 import clsx from 'clsx'
 import LanguageExecutor from './LanguageExecutor'
 import { useLessonContext, ScratchDnD } from 'ui'
@@ -7,7 +7,7 @@ import { MainState, OpRunnerTypes, StackType, State, T } from 'types'
 import { ArcherElement } from 'react-archer'
 import { RelationType } from 'react-archer/lib/types'
 import { useArrows } from 'state/ArrowsContext'
-import { useHorizontalScroll, useLang, useTranslations } from 'hooks'
+import { useHorizontalScroll } from 'hooks'
 import { sleep } from 'utils'
 import { motion, AnimatePresence } from 'framer-motion'
 import OpCodeRunner from './Runner'
@@ -136,7 +136,7 @@ const getRelationsSourceForOperation = (
   }
 }
 
-const getRelationsTargetForOperations = (operation: string): Number[] => {
+const getRelationsTargetForOperations = (operation: string): number[] => {
   switch (operation) {
     case 'OP_EQUAL':
     case 'OP_ADD':
@@ -171,10 +171,6 @@ const OpRunner = ({
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const caretPositionRef = useRef(0)
-  const lang = useLang()
-  const t = useTranslations(lang)
-  const btnClassName =
-    'bg-black/10 py-[3px] px-2.5 rounded-[3px] text-white font-space-mono disabled:opacity-25'
   const [script, setScript] = useState(prePopulate && 'OP_1 OP_2 OP_ADD')
   const { activeView } = useLessonContext()
   const isActive = activeView !== LessonView.Info
@@ -191,7 +187,7 @@ const OpRunner = ({
   >(0)
   const [stateHistory, setStateHistory] = useState<MainState | []>([])
   const [startedTyping, setStartedTyping] = useState(false)
-  const [enabledOpcodes, setEnabledOpcodes] = useState(false)
+  const [, setEnabledOpcodes] = useState(false)
   const { ref: arrowContainerRef } = useArrows()
   const scrollPosition = useHorizontalScroll(scrollRef)
 
@@ -267,17 +263,17 @@ const OpRunner = ({
     }
   }, [executor])
 
-  const [relations, setRelations] = useState<RelationType[]>([])
-
-  useEffect(() => {
-    if (stateHistory.length > 1) {
-      const newRelations = stateHistory
+  const relations = useMemo<RelationType[]>(
+    () =>
+      stateHistory
         .slice(1)
         .flatMap((stack, index) =>
           getRelationsSourceForOperation(stack?.operation?.value ?? '', index)
-        )
-      setRelations(newRelations)
-    }
+        ),
+    [stateHistory]
+  )
+
+  useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollLeft = scrollRef.current.scrollWidth
     }
@@ -373,7 +369,7 @@ const OpRunner = ({
       return 5
     } else if (doesStackValidate() && advancedChallenge && step == 1) {
       setStep(2)
-      initialHeight && height && setHeight(height + 1)
+      if (initialHeight && height) setHeight(height + 1)
       setInitialStack('')
       return 6
     } else if (
@@ -402,14 +398,14 @@ const OpRunner = ({
     setSuccess(0)
     setLastSuccessState(0)
     setStep(1)
-    initialHeight && height && setHeight(height - 1)
+    if (initialHeight && height) setHeight(height - 1)
     setStateHistory([])
   }
 
   const handleCopy = () => {
-    !!script &&
-      typeof script === 'string' &&
+    if (script && typeof script === 'string') {
       navigator.clipboard.writeText(script)
+    }
   }
 
   const colorizeText = (stackItem: string): string => {
@@ -420,7 +416,13 @@ const OpRunner = ({
     })
   }
 
-  let error = null
+  // Render the stack up to and including the first step with an error
+  const errorIndex = (stateHistory as MainState).findIndex(
+    (stack) => stack?.error?.message
+  )
+  const error =
+    errorIndex === -1 ? null : stateHistory[errorIndex].error?.message
+
   return (
     <div className="grow flex-col text-white md:w-[50vw]">
       <div className="flex h-[calc(100dvh-56px-48px)] grow flex-col text-white md:h-[calc(100dvh-56px)]">
@@ -469,7 +471,7 @@ const OpRunner = ({
               <input
                 title="Enter any number above 1."
                 onChange={handleHeightChange}
-                value={height}
+                value={height ?? ''}
                 className="h-[25px] flex-grow border-none bg-transparent font-space-mono text-[15px] [appearance:textfield] placeholder:text-white/50 focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 placeholder="6930001"
                 type="number"
@@ -483,7 +485,7 @@ const OpRunner = ({
               <input
                 title="Time elapsed in seconds or number of confirmed blocks"
                 onChange={handleNSequenceTimeChange}
-                value={nSequenceTime}
+                value={nSequenceTime ?? ''}
                 className="h-[25px] flex-grow border-none bg-transparent font-space-mono text-[15px] [appearance:textfield] placeholder:text-white/50 focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                 placeholder="60..."
                 type="number"
@@ -530,11 +532,8 @@ const OpRunner = ({
             )}
             <AnimatePresence>
               {stateHistory.map((stack, opCodeIndex) => {
-                if (error) {
+                if (errorIndex !== -1 && opCodeIndex > errorIndex) {
                   return null
-                }
-                if (stack?.error) {
-                  error = stack.error?.message
                 }
                 return (
                   stack.negate === 0 &&

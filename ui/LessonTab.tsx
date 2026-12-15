@@ -9,7 +9,7 @@ export default function Tab({
 }: {
   activeView: LessonView
   tabData: TabData
-  onSelect: any
+  onSelect: (id: string) => void
   stretch?: boolean
 }) {
   const isActive = activeView == tabData.id

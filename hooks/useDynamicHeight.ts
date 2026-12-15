@@ -1,9 +1,9 @@
 /* eslint-disable react-hooks/exhaustive-deps */
 'use client'
 
-import { useEffect } from 'react'
+import { DependencyList, useEffect } from 'react'
 
-export default function useDynamicHeight(deps?: any[]) {
+export default function useDynamicHeight(deps?: DependencyList) {
   const handleResize = () => {
     const cssRoot = document.documentElement
     cssRoot.style.setProperty('--dynamic-height', `${window.innerHeight}px`)

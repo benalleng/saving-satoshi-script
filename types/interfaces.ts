@@ -1,5 +1,5 @@
 import { Dispatch, SetStateAction } from 'react'
-import { SuccessNumbers } from 'types'
+import { StackType, SuccessNumbers } from 'types'
 import { TokenTypes, LessonDirection, LessonView } from './enums'
 
 export interface OpRunnerTypes {
@@ -31,11 +31,11 @@ export interface Operation {
   tokenType?: TokenTypes | null
   resolves?: string | number | boolean | null
   value?: string | null
-  type: any
+  type: string | null
 }
 
 export interface State {
-  stack: any[]
+  stack: StackType
   operation: Operation
   step: number
   negate: number

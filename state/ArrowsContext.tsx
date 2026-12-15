@@ -2,7 +2,7 @@ import React, { createContext, ReactNode, useContext, useRef } from 'react'
 import { ArcherContainer, ArcherContainerRef } from 'react-archer'
 
 interface ArrowsContextType {
-  ref: React.RefObject<ArcherContainerRef> | null
+  ref: React.RefObject<ArcherContainerRef | null> | null
 }
 
 const ArrowsContext = createContext<ArrowsContextType>({ ref: null })

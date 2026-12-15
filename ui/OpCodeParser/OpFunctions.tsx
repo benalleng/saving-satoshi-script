@@ -1,4 +1,4 @@
-import { StackType, T, TokenTypes } from 'types'
+import { OpFunction, StackType, T } from 'types'
 import crypto from 'crypto'
 
 const unRecognizedDataTypeRegex =
@@ -44,7 +44,7 @@ const getSig = (sigData) => {
   }
 }
 
-export const opFunctions: { [key: string]: Function } = {
+export const opFunctions: { [key: string]: OpFunction } = {
   INITIAL_STACK: (stack: StackType) => {
     if (!stack) return null
     if (
@@ -558,7 +558,7 @@ export const opFunctions: { [key: string]: Function } = {
         error: 'OP_SIZE requires at least one item on the stack',
       }
     }
-    let lastStackItem = stack[stack?.length - 1]
+    const lastStackItem = stack[stack?.length - 1]
     if (
       lastStackItem !== undefined &&
       typeof lastStackItem === 'string' &&
@@ -642,12 +642,6 @@ export const opFunctions: { [key: string]: Function } = {
       error: null,
     }
   },
-}
-
-interface OpToken {
-  operation: TokenTypes
-  opcode: string
-  hexValue: string
 }
 
 export const OpCodeTypes = {

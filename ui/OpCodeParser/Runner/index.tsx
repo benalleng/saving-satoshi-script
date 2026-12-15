@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useDynamicHeight, useMediaQuery, useTranslations } from 'hooks'
+import { useMediaQuery, useTranslations } from 'hooks'
 import { useState, useEffect } from 'react'
 import { LessonView, SuccessNumbers } from 'types'
 import { useLessonContext, StatusBar, Loader, Icon, Button } from 'ui'
@@ -28,12 +28,18 @@ export default function OpCodeRunner({
   const isActive = activeView !== LessonView.Info
   const [hasherState, setHasherState] = useState<
     SuccessNumbers | boolean | null
-  >(0)
+  >(success)
+  // Reset local state when the `success` prop changes
+  const [prevSuccess, setPrevSuccess] = useState(success)
+  if (success !== prevSuccess) {
+    setPrevSuccess(success)
+    setHasherState(success)
+  }
   const [clicked, setClicked] = useState<boolean>(false)
   const isSmallScreen = useMediaQuery({ width: 767 })
 
   const handleRunClick = () => {
-    isSmallScreen && setActiveView(LessonView.Execute)
+    if (isSmallScreen) setActiveView(LessonView.Execute)
     handleRun()
   }
 
@@ -46,15 +52,11 @@ export default function OpCodeRunner({
 
   const handleTryAgainClick = () => {
     setHasherState(0)
-    handleTryAgain && handleTryAgain()
+    handleTryAgain?.()
   }
 
   useEffect(() => {
-    setHasherState(success)
-  }, [success])
-
-  useEffect(() => {
-    !isSmallScreen && setActiveView(LessonView.Info)
+    if (!isSmallScreen) setActiveView(LessonView.Info)
   }, [isSmallScreen])
 
   return (

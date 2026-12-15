@@ -14,14 +14,14 @@ export default function Button({
   round,
 }: {
   href?: string
-  children: any
+  children: React.ReactNode
   title?: string
   style?: string
   size?: string
   disabled?: boolean
   external?: boolean
   classes?: string
-  onClick?: any
+  onClick?: React.MouseEventHandler<HTMLButtonElement>
   full?: boolean
   round?: boolean
 }) {

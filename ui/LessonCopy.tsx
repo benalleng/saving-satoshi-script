@@ -4,10 +4,19 @@ import Link from 'next/link'
 import { useTranslations, useLang } from 'hooks'
 import { useSearchParams } from 'next/navigation'
 import { HeroTitle, Icon } from 'ui'
+import { useAtomValue } from 'jotai'
+import { experimentalOpcodesAtom } from 'state/experimentalOpcodes'
+
+const Code = ({ children }: { children: React.ReactNode }) => (
+  <span className="rounded-sm bg-black/30 px-1 font-space-mono">
+    {children}
+  </span>
+)
 
 export const LessonFallback = () => {
   const lang = useLang()
   const t = useTranslations(lang)
+  const experimentalOpcodes = useAtomValue(experimentalOpcodesAtom)
 
   return (
     <div className="flex flex-col gap-5 font-nunito md:pt-5">
@@ -112,6 +121,15 @@ export const LessonFallback = () => {
             </span>{' '}
             opcodes
           </li>
+          {experimentalOpcodes && (
+            <li>
+              <Code>OP_CHECKSHRINCS</Code> (experimental) models
+              Hashcover&apos;s SHRINCS hash-based signature check symbolically,
+              like <Code>OP_CHECKSIG</Code>: <Code>SHRINCS_SIG(anything)</Code>{' '}
+              is valid for <Code>SHRINCS_PUBKEY(anything)</Code> when the names
+              match. The real opcode format and semantics are still TBD
+            </li>
+          )}
         </ul>
       </div>
     </div>

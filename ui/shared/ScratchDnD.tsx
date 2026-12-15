@@ -10,7 +10,7 @@ import {
 } from '@hello-pangea/dnd'
 import { uuid } from 'utils'
 import clsx from 'clsx'
-import { OpCodeTypes } from '../OpCodeParser/OpFunctions'
+import { EXPERIMENTAL_OPCODES, OpCodeTypes } from '../OpCodeParser/OpFunctions'
 import { hexToScript } from 'lib/hexToScript'
 
 type ItemType = {
@@ -33,7 +33,6 @@ const actionButtonClassName =
   'm-2 inline-block max-w-[max-content] justify-center rounded-[3px] bg-white px-2.5 py-1 text-center font-nunito text-base font-bold text-back transition duration-150 ease-in-out hover:bg-white/75'
 
 const internalOpcodes: string[] = ['INITIAL_STACK']
-const experimentalOpCodes: string[] = ['OP_CAT']
 
 const reorder = (
   list: ItemType[],
@@ -48,14 +47,11 @@ const reorder = (
 }
 
 const copy = (
-  source: ItemType[],
+  item: ItemType,
   destination: ItemType[],
-  droppableSource: DraggableLocation,
   droppableDestination: DraggableLocation
 ): ItemType[] => {
-  const sourceClone = Array.from(source)
   const destClone = Array.from(destination)
-  const item = sourceClone[droppableSource.index]
 
   destClone.splice(droppableDestination.index, 0, { ...item, id: uuid() })
   return destClone
@@ -110,6 +106,7 @@ interface ScratchDndState {
   enabledOpcodes: boolean
   opPushValues: { [key: string]: string }
   groupedItems: Group[]
+  filter: string
 }
 
 export default class ScratchDnd extends Component<
@@ -145,7 +142,7 @@ export default class ScratchDnd extends Component<
 
     const filteredOpcodes = enabledOpcodes
       ? ITEMS
-      : ITEMS.filter((opcode) => !experimentalOpCodes.includes(opcode.content))
+      : ITEMS.filter((opcode) => !EXPERIMENTAL_OPCODES.includes(opcode.content))
 
     const groupedItems: Group[] = filteredOpcodes.reduce(
       (groups: Group[], item: ItemType) => {
@@ -168,6 +165,7 @@ export default class ScratchDnd extends Component<
         [uuid()]: initialStateItems,
       },
       groupedItems,
+      filter: '',
       enabledOpcodes,
       opPushValues,
     }
@@ -200,7 +198,7 @@ export default class ScratchDnd extends Component<
 
       const filteredItems = newEnabledOpcodes
         ? ITEMS
-        : ITEMS.filter((item) => !experimentalOpCodes.includes(item.content))
+        : ITEMS.filter((item) => !EXPERIMENTAL_OPCODES.includes(item.content))
 
       const updatedGroupedItems: Group[] = filteredItems.reduce(
         (groups: Group[], item: ItemType) => {
@@ -293,6 +291,29 @@ export default class ScratchDnd extends Component<
     })
   }
 
+  handleFilterChange = (event: React.ChangeEvent<HTMLInputElement>) => {
+    this.setState({ filter: event.target.value })
+  }
+
+  // Groups matching the filter, either by heading or by opcode name. Items
+  // get consecutive indexes since the palette Droppable requires them.
+  getVisibleGroups = (): Group[] => {
+    const query = this.state.filter.trim().toUpperCase()
+    let index = 0
+    return this.state.groupedItems
+      .map((group) => ({
+        ...group,
+        items: group.heading.toUpperCase().includes(query)
+          ? group.items
+          : group.items.filter((item) => item.content.includes(query)),
+      }))
+      .filter((group) => group.items.length > 0)
+      .map((group) => ({
+        ...group,
+        items: group.items.map((item) => ({ ...item, index: index++ })),
+      }))
+  }
+
   handleItemClick = (item: ItemType) => {
     const newItem = { ...item, id: uuid() }
     const listId = Object.keys(this.state.dynamicState)[0]
@@ -336,19 +357,22 @@ export default class ScratchDnd extends Component<
           },
         })
         break
-      case 'ITEMS':
+      case 'ITEMS': {
+        // Look up by id: palette indexes only cover the currently visible items
+        const item = ITEMS.find((i) => i.id === result.draggableId)
+        if (!item) break
         this.setState({
           dynamicState: {
             ...this.state.dynamicState,
             [destination.droppableId]: copy(
-              ITEMS,
+              item,
               this.state.dynamicState[destination.droppableId],
-              source,
               destination
             ),
           },
         })
         break
+      }
       default:
         this.setState({
           dynamicState: move(
@@ -399,7 +423,16 @@ export default class ScratchDnd extends Component<
       })
     }
 
-    // Existing logic for handling updates to dynamicState and opPushValues
+    this.reportItems()
+  }
+
+  // Report on mount too: a script pre-populated from the URL never triggers
+  // componentDidUpdate, and the parent would otherwise run a stale script
+  componentDidMount() {
+    this.reportItems()
+  }
+
+  reportItems() {
     const updatedItems = Object.values(this.state.dynamicState).flatMap((arr) =>
       arr.map((item) => item)
     )
@@ -420,6 +453,8 @@ export default class ScratchDnd extends Component<
   }
 
   render() {
+    const visibleGroups = this.getVisibleGroups()
+
     return (
       <DragDropContext onDragEnd={this.onDragEnd}>
         {Object.keys(this.state.dynamicState).map((list, i) => {
@@ -526,9 +561,14 @@ export default class ScratchDnd extends Component<
               dir="rtl"
               ref={provided.innerRef}
             >
-              {this.state.groupedItems.map((group, groupIndex) => (
+              {visibleGroups.length === 0 && (
+                <p className="select-none text-left font-space-mono text-[13px] text-white/50">
+                  No opcodes match &quot;{this.state.filter}&quot;
+                </p>
+              )}
+              {visibleGroups.map((group) => (
                 <div
-                  key={groupIndex}
+                  key={group.heading}
                   className="flex flex-row-reverse font-space-mono"
                 >
                   <h2 className="w-fit min-w-[100px] select-none text-left text-[13px] font-semibold">
@@ -626,12 +666,21 @@ export default class ScratchDnd extends Component<
           )}
         </Droppable>
         <div className="flex justify-end bg-black/10">
-          <button
-            className={clsx(actionButtonClassName, 'mr-auto')}
-            onClick={this.handleClear}
-          >
+          <button className={actionButtonClassName} onClick={this.handleClear}>
             Clear
           </button>
+
+          <input
+            type="search"
+            aria-label="Filter opcodes"
+            placeholder="Filter opcodes..."
+            value={this.state.filter}
+            onChange={this.handleFilterChange}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') this.setState({ filter: '' })
+            }}
+            className="m-2 min-w-0 flex-1 rounded-[3px] bg-white/20 px-2.5 py-1 font-space-mono text-base text-white placeholder:text-white/50 focus:outline-none"
+          />
 
           <button
             className={actionButtonClassName}

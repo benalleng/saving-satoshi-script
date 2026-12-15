@@ -1,10 +1,17 @@
-import { OpCodeTypes, opFunctions } from './OpFunctions'
+import {
+  EXPERIMENTAL_OPCODES,
+  OpCodeTypes,
+  opFunctions,
+  unRecognizedDataTypeRegex,
+} from './OpFunctions'
 import { OpResult, StackItem } from 'types'
 import { MainState, StackType, State, T, TokenTypes, RunnerError } from 'types'
 
 class LanguageExecutor {
   tokens: T
   stack: StackType
+  altstack: StackType
+  enableExperimental: boolean
   height?: number | null
   nSequenceTime?: number | null
   conditionalState: Array<boolean>
@@ -92,9 +99,12 @@ class LanguageExecutor {
     tokens: T,
     initialStack: string[],
     height?: number,
-    nSequenceTime?: number
+    nSequenceTime?: number,
+    enableExperimental: boolean = false
   ) {
     this.tokens = tokens
+    this.altstack = []
+    this.enableExperimental = enableExperimental
     this.state = []
     this.stack = []
     this.height = height ?? 0
@@ -125,8 +135,6 @@ class LanguageExecutor {
 
   private executeToken(element: T[number]): State {
     const currentStack = [...this.stack]
-    const unRecognizedDataTypeRegex =
-      /^(?!-?\d+$)(?!HASH256)(?!SIG)(?!PUBKEY)(?!\b[A-F0-9]+\b).*/
     let opResolves: OpResult | undefined
     let error: RunnerError = { type: '', message: null }
 
@@ -143,6 +151,17 @@ class LanguageExecutor {
           .join(' ')
           .match(unRecognizedDataTypeRegex)}`,
       }
+    }
+
+    if (
+      this.negate === 0 &&
+      !this.enableExperimental &&
+      EXPERIMENTAL_OPCODES.includes(element.value)
+    ) {
+      return this.snapshot(element, {
+        type: element.value,
+        message: `SCRIPT_ERR: ${element.value} is experimental. Enable experimental opcodes to use it`,
+      })
     }
 
     switch (element.type) {
@@ -250,7 +269,7 @@ class LanguageExecutor {
 
       case TokenTypes.STACK:
         if (this.negate === 0) {
-          opResolves = this.runOp(element.value, this.stack)
+          opResolves = this.runOp(element.value, this.stack, this.altstack)
           if (opResolves?.value !== null && opResolves?.value !== undefined) {
             this.stack.push(opResolves.value)
           }
@@ -269,7 +288,9 @@ class LanguageExecutor {
         break
     }
 
-    if (this.stack.length > 1 && this.tokens.length - 1 === this.currentIndex) {
+    // End-of-script checks shouldn't mask an error from the last opcode
+    const isLastToken = this.tokens.length - 1 === this.currentIndex
+    if (!error?.message && this.stack.length > 1 && isLastToken) {
       error = {
         type: 'unknown',
         message:
@@ -277,10 +298,7 @@ class LanguageExecutor {
       }
     }
 
-    if (
-      this.conditionalState.length !== 0 &&
-      this.tokens.length - 1 === this.currentIndex
-    ) {
+    if (!error?.message && this.conditionalState.length !== 0 && isLastToken) {
       error = {
         type: 'unknown',
         message: 'SCRIPT_ERR: Unbalanced conditional',
@@ -294,6 +312,10 @@ class LanguageExecutor {
       }
     }
 
+    return this.snapshot(element, error)
+  }
+
+  private snapshot(element: T[number], error: RunnerError): State {
     return {
       stack: [...this.stack],
       operation: {
@@ -315,15 +337,20 @@ class LanguageExecutor {
       this.state.push(state)
     }
 
-    if (this.state.length > 0 && this.currentIndex >= this.tokens.length - 1) {
+    const last = this.state[this.state.length - 1]
+    if (
+      last &&
+      !last.error?.message &&
+      this.currentIndex >= this.tokens.length - 1
+    ) {
       if (this.conditionalState.length !== 0) {
-        this.state[this.state.length - 1].error = {
+        last.error = {
           type: 'unknown',
           message: 'SCRIPT_ERR: Unbalanced conditional',
         }
       }
-      if (this.state[this.state.length - 1].stack.length !== 1) {
-        this.state[this.state.length - 1].error = {
+      if (last.stack.length !== 1) {
+        last.error = {
           type: 'unknown',
           message:
             'STACK_ERR: Stack should finish with only one item on the stack',

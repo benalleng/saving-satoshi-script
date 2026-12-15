@@ -7,6 +7,8 @@ import { MainState, OpRunnerTypes, StackType, State, T } from 'types'
 import { ArcherElement } from 'react-archer'
 import { RelationType } from 'react-archer/lib/types'
 import { useArrows } from 'state/ArrowsContext'
+import { experimentalOpcodesAtom } from 'state/experimentalOpcodes'
+import { useAtom } from 'jotai'
 import { useHorizontalScroll } from 'hooks'
 import { sleep } from 'utils'
 import { motion, AnimatePresence } from 'framer-motion'
@@ -171,7 +173,7 @@ const OpRunner = ({
   const scrollRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const caretPositionRef = useRef(0)
-  const [script, setScript] = useState(prePopulate && 'OP_1 OP_2 OP_ADD')
+  const [script, setScript] = useState<string>('')
   const { activeView } = useLessonContext()
   const isActive = activeView !== LessonView.Info
   const [initialStack, setInitialStack] = useState('')
@@ -187,7 +189,7 @@ const OpRunner = ({
   >(0)
   const [stateHistory, setStateHistory] = useState<MainState | []>([])
   const [startedTyping, setStartedTyping] = useState(false)
-  const [, setEnabledOpcodes] = useState(false)
+  const [enabledOpcodes, setEnabledOpcodes] = useAtom(experimentalOpcodesAtom)
   const { ref: arrowContainerRef } = useArrows()
   const scrollPosition = useHorizontalScroll(scrollRef)
 
@@ -214,7 +216,8 @@ const OpRunner = ({
       tokens,
       initialStackArray,
       height,
-      nSequenceTime
+      nSequenceTime,
+      enabledOpcodes
     )
 
     // Create an initial state to represent the initial stack

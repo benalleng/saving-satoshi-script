@@ -1,8 +1,119 @@
-import { OpFunction, StackType, T } from 'types'
+import { OpFunction, OpResult, StackItem, StackType, T } from 'types'
 import crypto from 'crypto'
 
-const unRecognizedDataTypeRegex =
-  /^(?!-?\d+$)(?!HASH256)(?!SIG)(?!PUBKEY)(?!\b[A-F0-9]+\b).*/
+// Stack items that aren't numbers, hex, or one of the symbolic SIG/PUBKEY
+// labels are rejected
+export const unRecognizedDataTypeRegex =
+  /^(?!-?\d+$)(?!HASH256)(?!SIG)(?!PUBKEY)(?!SHRINCS_SIG)(?!SHRINCS_PUBKEY)(?!\b[A-F0-9]+\b).*/
+
+// Opcodes not usable on Bitcoin today. Hidden from the palette and rejected
+// by the executor unless experimental opcodes are enabled.
+export const EXPERIMENTAL_OPCODES: string[] = ['OP_CAT', 'OP_CHECKSHRINCS']
+
+const MAX_SCRIPT_NUM = 2147483647 // 4-byte CScriptNum
+
+const fail = (error: string): OpResult => ({ value: null, error })
+const ok = (value: StackItem = null): OpResult => ({ value, error: null })
+
+const requireItems = (op: string, stack: StackType, n: number) =>
+  stack.length < n
+    ? fail(`${op} requires ${n} item${n > 1 ? 's' : ''} on the stack`)
+    : null
+
+const isTruthy = (item: StackItem | undefined) =>
+  !!item && ![0, '0', false, 'false'].includes(item)
+
+// Interpret a stack item as a script number (booleans map to 1/0)
+const toScriptNum = (item: StackItem | undefined): number | null => {
+  if (typeof item === 'boolean') return item ? 1 : 0
+  if (item === null || item === undefined || item === '') return 0
+  const n = Number(item)
+  return Number.isInteger(n) && Math.abs(n) <= MAX_SCRIPT_NUM ? n : null
+}
+
+// Pop `count` script numbers; returned in push order (deepest first)
+const popNums = (
+  op: string,
+  stack: StackType,
+  count: number
+): number[] | OpResult => {
+  const missing = requireItems(op, stack, count)
+  if (missing) return missing
+  const items = stack.splice(stack.length - count, count)
+  const nums = items.map(toScriptNum)
+  const badIndex = nums.findIndex((n) => n === null)
+  if (badIndex !== -1) {
+    return fail(
+      `${op} requires 4-byte integers, got: ${String(items[badIndex])}`
+    )
+  }
+  return nums as number[]
+}
+
+const unaryNumOp =
+  (op: string, fn: (a: number) => number) => (stack: StackType) => {
+    if (!stack) return null
+    const nums = popNums(op, stack, 1)
+    if (!Array.isArray(nums)) return nums
+    return ok(fn(nums[0]))
+  }
+
+const binaryNumOp =
+  (op: string, fn: (a: number, b: number) => number) => (stack: StackType) => {
+    if (!stack) return null
+    const nums = popNums(op, stack, 2)
+    if (!Array.isArray(nums)) return nums
+    return ok(fn(nums[0], nums[1]))
+  }
+
+// Shared by OP_IF / OP_NOTIF
+const beginConditional = (
+  op: string,
+  stack: StackType,
+  conditionalState: Array<boolean>,
+  negate: number,
+  invert: boolean
+) => {
+  // If we are already in a non-executing path (negate is non-zero),
+  // continue not executing. Otherwise, execute this opcode by reading
+  // the value on the stack.
+  let value = false
+  if (!negate) {
+    if (!stack) return null
+    if (stack.length < 1) {
+      return fail(`${op} requires 1 item on the stack`)
+    }
+    const item = stack.pop()
+    value = invert ? !isTruthy(item) : isTruthy(item)
+  }
+  // Start a new branch in the state.
+  // Even if we are not executing there should still be an ELSE/ENDIF
+  // later in the script for closure.
+  conditionalState.push(value)
+  // We only execute opcodes when this.negate === 0 So every time we start
+  // another IF(false) we get "further away" from executing code.
+  if (!value) {
+    negate++
+  }
+  return { value: negate, error: null }
+}
+
+const getLabel = (label: string, data: StackItem | undefined) => {
+  if (!data) return null
+  const match = new RegExp(`^${label}\\((.+?)\\)$`).exec(String(data))
+  return match ? match[1].toUpperCase() : null
+}
+
+// Symbolic signature check: SIG(x) is valid for PUBKEY(x)
+const symbolicSigMatches = (
+  sigLabel: string,
+  keyLabel: string,
+  sig: StackItem | undefined,
+  key: StackItem | undefined
+) => {
+  const sigValue = getLabel(sigLabel, sig)
+  return sigValue !== null && sigValue === getLabel(keyLabel, key)
+}
 
 const getKey = (keyData) => {
   if (!keyData) {
@@ -11,7 +122,7 @@ const getKey = (keyData) => {
       error: 'Missing key',
     }
   }
-  const keyMatch = /PUBKEY\((.*?)\)(?![^ ]+)/.exec(keyData)
+  const keyMatch = /^PUBKEY\((.*?)\)$/.exec(keyData)
   if (!keyMatch || keyMatch.length !== 2) {
     return {
       value: null,
@@ -31,7 +142,7 @@ const getSig = (sigData) => {
       error: 'Missing sig',
     }
   }
-  const sigMatch = /SIG\((.*?)\)(?![^ ]+)/.exec(sigData)
+  const sigMatch = /^SIG\((.*?)\)$/.exec(sigData)
   if (!sigMatch || sigMatch.length !== 2) {
     return {
       value: null,
@@ -187,34 +298,11 @@ export const opFunctions: { [key: string]: OpFunction } = {
   },
 
   OP_IF(stack: StackType, conditionalState: Array<boolean>, negate: number) {
-    // If we are already in a non-executing path (negate is non-zero),
-    // continue not executing. Otherwise, execute this IF opcode by reading
-    // by value on the stack.
-    let value = false
-    if (!negate) {
-      if (!stack) return null
-      if (stack.length < 1) {
-        return {
-          value: null,
-          error: 'OP_IF requires 1 item on the stack',
-        }
-      }
-      const item = stack.pop()
+    return beginConditional('OP_IF', stack, conditionalState, negate, false)
+  },
 
-      if (item) {
-        value = ![0, '0', false, 'false'].includes(item)
-      }
-    }
-    // Start a new branch in the state.
-    // Even if we are not executing there should still be an ELSE/ENDIF
-    // later in the script for closure.
-    conditionalState.push(value)
-    // We only execute opcodes when this.negate === 0 So every time we start
-    // another IF(false) we get "further away" from executing code.
-    if (!value) {
-      negate++
-    }
-    return { value: negate, error: null }
+  OP_NOTIF(stack: StackType, conditionalState: Array<boolean>, negate: number) {
+    return beginConditional('OP_NOTIF', stack, conditionalState, negate, true)
   },
 
   OP_ELSE(stack: StackType, conditionalState: Array<boolean>, negate: number) {
@@ -354,12 +442,23 @@ export const opFunctions: { [key: string]: OpFunction } = {
         error: 'OP_CHECKSIG requires 2 items on the stack',
       }
     }
-    const key = getKey(stack.pop())?.value?.toUpperCase()
-    const sig = getSig(stack.pop())?.value?.toUpperCase()
+    const key = stack.pop()
+    const sig = stack.pop()
     return {
-      value: key === sig,
+      value: symbolicSigMatches('SIG', 'PUBKEY', sig, key),
       error: null,
     }
+  },
+  OP_CHECKSIGVERIFY: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_CHECKSIGVERIFY', stack, 2)
+    if (missing) return missing
+    const key = stack.pop()
+    const sig = stack.pop()
+    if (!symbolicSigMatches('SIG', 'PUBKEY', sig, key)) {
+      return fail('OP_CHECKSIGVERIFY: signature verification failed')
+    }
+    return ok()
   },
   OP_CHECKSIGADD: (stack: StackType) => {
     if (!stack) return null
@@ -589,7 +688,7 @@ export const opFunctions: { [key: string]: OpFunction } = {
   },
   OP_DUP: (stack: StackType) => {
     if (!stack) return null
-    if (!stack[stack.length - 1]) {
+    if (stack.length < 1) {
       return {
         value: null,
         error: 'OP_DUP requires at least one item on the stack',
@@ -626,7 +725,226 @@ export const opFunctions: { [key: string]: OpFunction } = {
       }
     }
   },
+  OP_CHECKMULTISIGVERIFY: (stack: StackType) => {
+    if (!stack) return null
+    const result = opFunctions.OP_CHECKMULTISIG(stack) as OpResult
+    if (result?.error) {
+      return fail(
+        result.error.replace('OP_CHECKMULTISIG', 'OP_CHECKMULTISIGVERIFY')
+      )
+    }
+    if (!result?.value) {
+      return fail('OP_CHECKMULTISIGVERIFY: signature verification failed')
+    }
+    return ok()
+  },
+  OP_SHA1: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_SHA1', stack, 1)
+    if (missing) return missing
+    const a = stack.pop()
+    return ok(
+      crypto
+        .createHash('sha1')
+        .update(a?.toString()?.toLowerCase() || '')
+        .digest('hex')
+        .toUpperCase()
+    )
+  },
+
+  // Flow control
+  OP_RETURN: (stack: StackType) => {
+    if (!stack) return null
+    return fail('OP_RETURN: script marked as unspendable')
+  },
+
+  // Stack manipulation. These rearrange the stack in place and push nothing
+  // via the return value.
+  OP_TOALTSTACK: (stack: StackType, altstack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_TOALTSTACK', stack, 1)
+    if (missing) return missing
+    altstack.push(stack.pop() as StackItem)
+    return ok()
+  },
+  OP_FROMALTSTACK: (stack: StackType, altstack: StackType) => {
+    if (!stack) return null
+    if (altstack.length < 1) {
+      return fail('OP_FROMALTSTACK requires 1 item on the alt stack')
+    }
+    stack.push(altstack.pop() as StackItem)
+    return ok()
+  },
+  OP_IFDUP: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_IFDUP', stack, 1)
+    if (missing) return missing
+    const top = stack[stack.length - 1]
+    if (isTruthy(top)) stack.push(top)
+    return ok()
+  },
+  OP_DEPTH: (stack: StackType) => {
+    if (!stack) return null
+    return ok(stack.length)
+  },
+  OP_NIP: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_NIP', stack, 2)
+    if (missing) return missing
+    stack.splice(stack.length - 2, 1)
+    return ok()
+  },
+  OP_OVER: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_OVER', stack, 2)
+    if (missing) return missing
+    stack.push(stack[stack.length - 2])
+    return ok()
+  },
+  OP_PICK: (stack: StackType) => {
+    if (!stack) return null
+    const nums = popNums('OP_PICK', stack, 1)
+    if (!Array.isArray(nums)) return nums
+    const n = nums[0]
+    if (n < 0 || n >= stack.length) {
+      return fail(`OP_PICK: index ${n} out of range`)
+    }
+    stack.push(stack[stack.length - 1 - n])
+    return ok()
+  },
+  OP_ROLL: (stack: StackType) => {
+    if (!stack) return null
+    const nums = popNums('OP_ROLL', stack, 1)
+    if (!Array.isArray(nums)) return nums
+    const n = nums[0]
+    if (n < 0 || n >= stack.length) {
+      return fail(`OP_ROLL: index ${n} out of range`)
+    }
+    const [item] = stack.splice(stack.length - 1 - n, 1)
+    stack.push(item)
+    return ok()
+  },
+  OP_ROT: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_ROT', stack, 3)
+    if (missing) return missing
+    const [item] = stack.splice(stack.length - 3, 1)
+    stack.push(item)
+    return ok()
+  },
+  OP_SWAP: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_SWAP', stack, 2)
+    if (missing) return missing
+    const [item] = stack.splice(stack.length - 2, 1)
+    stack.push(item)
+    return ok()
+  },
+  OP_TUCK: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_TUCK', stack, 2)
+    if (missing) return missing
+    stack.splice(stack.length - 2, 0, stack[stack.length - 1])
+    return ok()
+  },
+  OP_2DROP: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_2DROP', stack, 2)
+    if (missing) return missing
+    stack.splice(stack.length - 2, 2)
+    return ok()
+  },
+  OP_2DUP: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_2DUP', stack, 2)
+    if (missing) return missing
+    stack.push(...stack.slice(-2))
+    return ok()
+  },
+  OP_3DUP: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_3DUP', stack, 3)
+    if (missing) return missing
+    stack.push(...stack.slice(-3))
+    return ok()
+  },
+  OP_2OVER: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_2OVER', stack, 4)
+    if (missing) return missing
+    stack.push(...stack.slice(-4, -2))
+    return ok()
+  },
+  OP_2ROT: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_2ROT', stack, 6)
+    if (missing) return missing
+    stack.push(...stack.splice(stack.length - 6, 2))
+    return ok()
+  },
+  OP_2SWAP: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_2SWAP', stack, 4)
+    if (missing) return missing
+    stack.push(...stack.splice(stack.length - 4, 2))
+    return ok()
+  },
+
+  // Numeric. Comparisons push 1/0 like Bitcoin's script numbers.
+  OP_1ADD: unaryNumOp('OP_1ADD', (a) => a + 1),
+  OP_1SUB: unaryNumOp('OP_1SUB', (a) => a - 1),
+  OP_NEGATE: unaryNumOp('OP_NEGATE', (a) => -a),
+  OP_ABS: unaryNumOp('OP_ABS', (a) => Math.abs(a)),
+  OP_NOT: unaryNumOp('OP_NOT', (a) => (a === 0 ? 1 : 0)),
+  OP_0NOTEQUAL: unaryNumOp('OP_0NOTEQUAL', (a) => (a !== 0 ? 1 : 0)),
+  OP_SUB: binaryNumOp('OP_SUB', (a, b) => a - b),
+  OP_BOOLAND: binaryNumOp('OP_BOOLAND', (a, b) => (a !== 0 && b !== 0 ? 1 : 0)),
+  OP_BOOLOR: binaryNumOp('OP_BOOLOR', (a, b) => (a !== 0 || b !== 0 ? 1 : 0)),
+  OP_NUMEQUAL: binaryNumOp('OP_NUMEQUAL', (a, b) => (a === b ? 1 : 0)),
+  OP_NUMEQUALVERIFY: (stack: StackType) => {
+    if (!stack) return null
+    const nums = popNums('OP_NUMEQUALVERIFY', stack, 2)
+    if (!Array.isArray(nums)) return nums
+    if (nums[0] !== nums[1]) {
+      return fail('OP_NUMEQUALVERIFY: top two numbers are not equal')
+    }
+    return ok()
+  },
+  OP_NUMNOTEQUAL: binaryNumOp('OP_NUMNOTEQUAL', (a, b) => (a !== b ? 1 : 0)),
+  OP_LESSTHAN: binaryNumOp('OP_LESSTHAN', (a, b) => (a < b ? 1 : 0)),
+  OP_GREATERTHAN: binaryNumOp('OP_GREATERTHAN', (a, b) => (a > b ? 1 : 0)),
+  OP_LESSTHANOREQUAL: binaryNumOp('OP_LESSTHANOREQUAL', (a, b) =>
+    a <= b ? 1 : 0
+  ),
+  OP_GREATERTHANOREQUAL: binaryNumOp('OP_GREATERTHANOREQUAL', (a, b) =>
+    a >= b ? 1 : 0
+  ),
+  OP_MIN: binaryNumOp('OP_MIN', (a, b) => Math.min(a, b)),
+  OP_MAX: binaryNumOp('OP_MAX', (a, b) => Math.max(a, b)),
+  OP_WITHIN: (stack: StackType) => {
+    if (!stack) return null
+    // x min max -> 1 if min <= x < max
+    const nums = popNums('OP_WITHIN', stack, 3)
+    if (!Array.isArray(nums)) return nums
+    const [x, min, max] = nums
+    return ok(min <= x && x < max ? 1 : 0)
+  },
+
   //Disbaled or experimental opcodes
+  // Hashcover (experimental): SHRINCS hash-based signature check. The real
+  // opcode format and semantics are TBD; this models it symbolically like
+  // OP_CHECKSIG, with SHRINCS_SIG(x) valid for SHRINCS_PUBKEY(x).
+  OP_CHECKSHRINCS: (stack: StackType) => {
+    if (!stack) return null
+    const missing = requireItems('OP_CHECKSHRINCS', stack, 2)
+    if (missing) return missing
+    const key = stack.pop()
+    const sig = stack.pop()
+    if (!getLabel('SHRINCS_PUBKEY', key)) {
+      return fail(`OP_CHECKSHRINCS: invalid SHRINCS public key: ${key}`)
+    }
+    return ok(symbolicSigMatches('SHRINCS_SIG', 'SHRINCS_PUBKEY', sig, key))
+  },
   OP_CAT: (stack: StackType) => {
     if (!stack) return null
     if (stack?.length < 2) {
@@ -668,6 +986,25 @@ export const OpCodeTypes = {
   OP_16: 'constant',
 
   OP_ADD: 'arithmetic',
+  OP_SUB: 'arithmetic',
+  OP_1ADD: 'arithmetic',
+  OP_1SUB: 'arithmetic',
+  OP_NEGATE: 'arithmetic',
+  OP_ABS: 'arithmetic',
+  OP_NOT: 'arithmetic',
+  OP_0NOTEQUAL: 'arithmetic',
+  OP_BOOLAND: 'arithmetic',
+  OP_BOOLOR: 'arithmetic',
+  OP_NUMEQUAL: 'arithmetic',
+  OP_NUMEQUALVERIFY: 'arithmetic',
+  OP_NUMNOTEQUAL: 'arithmetic',
+  OP_LESSTHAN: 'arithmetic',
+  OP_GREATERTHAN: 'arithmetic',
+  OP_LESSTHANOREQUAL: 'arithmetic',
+  OP_GREATERTHANOREQUAL: 'arithmetic',
+  OP_MIN: 'arithmetic',
+  OP_MAX: 'arithmetic',
+  OP_WITHIN: 'arithmetic',
 
   OP_PUSH: 'data-push',
 
@@ -675,16 +1012,21 @@ export const OpCodeTypes = {
   OP_CHECKSEQUENCEVERIFY: 'lock-time',
 
   OP_IF: 'conditional',
+  OP_NOTIF: 'conditional',
   OP_ELSE: 'conditional',
   OP_ENDIF: 'conditional',
 
+  OP_SHA1: 'crypto',
   OP_SHA256: 'crypto',
   OP_RIPEMD160: 'crypto',
   OP_HASH160: 'crypto',
   OP_HASH256: 'crypto',
   OP_CHECKSIG: 'crypto',
+  OP_CHECKSIGVERIFY: 'crypto',
   OP_CHECKSIGADD: 'crypto',
   OP_CHECKMULTISIG: 'crypto',
+  OP_CHECKMULTISIGVERIFY: 'crypto',
+  OP_CHECKSHRINCS: 'crypto',
 
   OP_EQUAL: 'bitwise',
   OP_EQUALVERIFY: 'bitwise',
@@ -692,8 +1034,26 @@ export const OpCodeTypes = {
   OP_SIZE: 'stack',
   OP_DUP: 'stack',
   OP_DROP: 'stack',
+  OP_2DROP: 'stack',
+  OP_2DUP: 'stack',
+  OP_3DUP: 'stack',
+  OP_2OVER: 'stack',
+  OP_2ROT: 'stack',
+  OP_2SWAP: 'stack',
+  OP_IFDUP: 'stack',
+  OP_DEPTH: 'stack',
+  OP_NIP: 'stack',
+  OP_OVER: 'stack',
+  OP_PICK: 'stack',
+  OP_ROLL: 'stack',
+  OP_ROT: 'stack',
+  OP_SWAP: 'stack',
+  OP_TUCK: 'stack',
+  OP_TOALTSTACK: 'stack',
+  OP_FROMALTSTACK: 'stack',
   OP_VERIFY: 'stack',
   OP_NOP: 'stack',
+  OP_RETURN: 'stack',
   OP_CAT: 'stack',
 }
 
@@ -753,11 +1113,56 @@ export const OpCodeHex = {
   OP_NOP: '61',
 
   OP_CAT: '7e',
+  OP_NOTIF: '64',
+  OP_RETURN: '6a',
+  OP_TOALTSTACK: '6b',
+  OP_FROMALTSTACK: '6c',
+  OP_2DROP: '6d',
+  OP_2DUP: '6e',
+  OP_3DUP: '6f',
+  OP_2OVER: '70',
+  OP_2ROT: '71',
+  OP_2SWAP: '72',
+  OP_IFDUP: '73',
+  OP_DEPTH: '74',
+  OP_NIP: '77',
+  OP_OVER: '78',
+  OP_PICK: '79',
+  OP_ROLL: '7a',
+  OP_ROT: '7b',
+  OP_SWAP: '7c',
+  OP_TUCK: '7d',
+  OP_1ADD: '8b',
+  OP_1SUB: '8c',
+  OP_NEGATE: '8f',
+  OP_ABS: '90',
+  OP_NOT: '91',
+  OP_0NOTEQUAL: '92',
+  OP_SUB: '94',
+  OP_BOOLAND: '9a',
+  OP_BOOLOR: '9b',
+  OP_NUMEQUAL: '9c',
+  OP_NUMEQUALVERIFY: '9d',
+  OP_NUMNOTEQUAL: '9e',
+  OP_LESSTHAN: '9f',
+  OP_GREATERTHAN: 'a0',
+  OP_LESSTHANOREQUAL: 'a1',
+  OP_GREATERTHANOREQUAL: 'a2',
+  OP_MIN: 'a3',
+  OP_MAX: 'a4',
+  OP_WITHIN: 'a5',
+  OP_SHA1: 'a7',
+  OP_CHECKSIGVERIFY: 'ad',
+  OP_CHECKMULTISIGVERIFY: 'af',
+
+  // Placeholder byte (an OP_SUCCESSx slot in tapscript); Hashcover has not
+  // assigned an opcode yet
+  OP_CHECKSHRINCS: 'bb',
 }
 
 const internalOpCodes = ['INITIAL_STACK']
 
-const disabledOpCodes = ['OP_CAT']
+const disabledOpCodes = EXPERIMENTAL_OPCODES
 
 export const OpCodeArray = Object.keys(OpCodeTypes).filter(
   (key) => !internalOpCodes.includes(key) && !disabledOpCodes.includes(key)
